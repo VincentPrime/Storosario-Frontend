@@ -1,0 +1,114 @@
+@import '@fontsource-variable/public-sans';
+@import '@fontsource-variable/bricolage-grotesque';
+@import 'react-toastify/dist/ReactToastify.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 165 12% 95%;
+    --foreground: 176 22% 14%;
+    --card: 0 0% 100%;
+    --card-foreground: 176 22% 14%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 176 22% 14%;
+    --primary: 176 61% 15%;
+    --primary-foreground: 150 20% 97%;
+    --secondary: 165 14% 90%;
+    --secondary-foreground: 176 40% 16%;
+    --muted: 165 12% 92%;
+    --muted-foreground: 172 10% 38%;
+    --accent: 40 80% 92%;
+    --accent-foreground: 30 60% 20%;
+    --destructive: 4 56% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 48% 28%;
+    --success-foreground: 0 0% 100%;
+    --warning: 36 85% 40%;
+    --warning-foreground: 0 0% 100%;
+    --border: 165 12% 85%;
+    --input: 165 12% 80%;
+    --ring: 36 77% 52%;
+    --radius: 0.5rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+    font-feature-settings: 'tnum' 1;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display tracking-tight;
+  }
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Ruled lines like a cooperative passbook page */
+  .passbook {
+    background-color: hsl(var(--card));
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent 27px,
+      hsl(172 30% 88%) 27px,
+      hsl(172 30% 88%) 28px
+    );
+    background-position: 0 6px;
+    position: relative;
+  }
+  .passbook::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 2.25rem;
+    width: 1px;
+    background: hsl(4 56% 45% / 0.35);
+    pointer-events: none;
+  }
+  .ruled-dark {
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent 35px,
+      rgba(255, 255, 255, 0.07) 35px,
+      rgba(255, 255, 255, 0.07) 36px
+    );
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
+  }
+}
+
+/* react-toastify tuned to the palette */
+.Toastify__toast {
+  font-family: 'Public Sans Variable', system-ui, sans-serif;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  box-shadow: 0 8px 24px -8px rgba(15, 61, 58, 0.25);
+}
+.Toastify__progress-bar--success {
+  background: hsl(152 48% 28%);
+}
+.Toastify__progress-bar--error {
+  background: hsl(4 56% 45%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
