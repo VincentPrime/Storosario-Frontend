@@ -357,7 +357,19 @@ export interface Loan {
   payment_frequency: PaymentFrequency;
   fixed_retention: Num;
   schedule?: LoanScheduleRow[];
+  /** Why the balance moved outside the normal plan - currently just excess payments that reduced the
+   *  outstanding principal and triggered a schedule recalculation. Empty unless that has happened. */
+  adjustments?: LoanAdjustment[];
   product_name?: string;
+}
+
+/** One "why did the balance change" entry - shown interleaved with the repayment schedule by date. */
+export interface LoanAdjustment {
+  id: string;
+  amount: Num;
+  description: string;
+  adjustment_date: string;
+  payment_reference: string | null;
 }
 
 /** The CDA Truth-in-Lending disclosure (CDA Memorandum Circular 2012-05) for one loan: total loan
@@ -391,7 +403,8 @@ export interface LoanScheduleRow {
   penalty_due?: Num;
   total_due: Num;
   status?: ScheduleStatus;
-  /** The member's outstanding balance right after this installment was paid - null if nothing has been paid against it yet. */
+  /** The projected/live outstanding balance right after this installment, following the original plan by
+   *  default and automatically following any recalculation once an excess payment has occurred. */
   balance_after?: Num | null;
 }
 

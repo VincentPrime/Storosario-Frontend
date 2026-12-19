@@ -1,9 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import axios from 'axios';
 import { ArrowLeft, Banknote, Download, FileText, HandCoins, Printer, Table2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useParams } from 'react-router-dom';
+import { toast } from 'react-toastify';
 import { z } from 'zod';
 import { ConfirmDialog, Field, FormDialog } from '@/components/common/forms';
 import { EmptyState, ErrorNote, PageHeader, Stat, StatusBadge, TableState } from '@/components/common/page';
@@ -45,6 +47,19 @@ export default function LoanDetail() {
   if (loan.error) return <ErrorNote message={errorMessage(loan.error)} />;
   const l = loan.data;
   const schedule = l?.schedule ?? [];
+  const adjustments = l?.adjustments ?? [];
+  // Interleave the "why did the balance change" entries into the schedule, in date order, so a member or
+  // employee can see exactly when and by how much an excess payment moved things - right where it happened.
+  type ScheduleRowItem = { kind: 'installment'; row: (typeof schedule)[number] } | { kind: 'adjustment'; row: (typeof adjustments)[number] };
+  const scheduleWithAdjustments: ScheduleRowItem[] = [
+    ...schedule.map((row) => ({ kind: 'installment' as const, row })),
+    ...adjustments.map((row) => ({ kind: 'adjustment' as const, row })),
+  ].sort((a, b) => {
+    const da = new Date(a.kind === 'installment' ? a.row.due_date : a.row.adjustment_date).getTime();
+    const db = new Date(b.kind === 'installment' ? b.row.due_date : b.row.adjustment_date).getTime();
+    if (da !== db) return da - db;
+    return a.kind === 'adjustment' && b.kind === 'installment' ? 1 : a.kind === 'installment' && b.kind === 'adjustment' ? -1 : 0;
+  });
   const canPay = l && ['DISBURSED', 'ACTIVE', 'DEFAULTED'].includes(l.status);
   const totals = schedule.reduce((t, s) => ({ p: t.p + toNumber(s.principal_due), i: t.i + toNumber(s.interest_due), pen: t.pen + toNumber(s.penalty_due), all: t.all + toNumber(s.total_due) }), { p: 0, i: 0, pen: 0, all: 0 });
 
@@ -147,20 +162,34 @@ export default function LoanDetail() {
               </TableHeader>
               <TableBody>
                 <TableState loading={loan.isLoading} empty={false} cols={8} emptyTitle="" />
-                {schedule.map((s) => (
-                  <TableRow key={s.installment_number}>
-                    <TableCell className="num">{s.installment_number}</TableCell>
-                    <TableCell>{date(s.due_date)}</TableCell>
-                    <TableCell className="num text-right">{money(s.principal_due)}</TableCell>
-                    <TableCell className="num text-right">{money(s.interest_due)}</TableCell>
-                    <TableCell className="num text-right">{money(s.penalty_due)}</TableCell>
-                    <TableCell className="num text-right font-medium">{money(s.total_due)}</TableCell>
-                    <TableCell>
-                      <StatusBadge status={s.status} />
-                    </TableCell>
-                    <TableCell className="num text-right text-muted-foreground">{s.balance_after != null ? money(s.balance_after) : '—'}</TableCell>
-                  </TableRow>
-                ))}
+                {scheduleWithAdjustments.map((item) =>
+                  item.kind === 'installment' ? (
+                    <TableRow key={`i-${item.row.installment_number}`}>
+                      <TableCell className="num">{item.row.installment_number}</TableCell>
+                      <TableCell>{date(item.row.due_date)}</TableCell>
+                      <TableCell className="num text-right">{money(item.row.principal_due)}</TableCell>
+                      <TableCell className="num text-right">{money(item.row.interest_due)}</TableCell>
+                      <TableCell className="num text-right">{money(item.row.penalty_due)}</TableCell>
+                      <TableCell className="num text-right font-medium">{money(item.row.total_due)}</TableCell>
+                      <TableCell>
+                        <StatusBadge status={item.row.status} />
+                      </TableCell>
+                      <TableCell className="num text-right text-muted-foreground">{item.row.balance_after != null ? money(item.row.balance_after) : '—'}</TableCell>
+                    </TableRow>
+                  ) : (
+                    <TableRow key={`a-${item.row.id}`} className="bg-muted/40 italic">
+                      <TableCell />
+                      <TableCell>{dateTime(item.row.adjustment_date)}</TableCell>
+                      <TableCell colSpan={3} className="text-muted-foreground">
+                        {item.row.description}
+                        {item.row.payment_reference ? ` (${item.row.payment_reference})` : ''}
+                      </TableCell>
+                      <TableCell className="num text-right font-medium text-muted-foreground">{money(item.row.amount)}</TableCell>
+                      <TableCell className="text-muted-foreground">Adjustment</TableCell>
+                      <TableCell />
+                    </TableRow>
+                  ),
+                )}
               </TableBody>
               {schedule.length > 0 && (
                 <TableFooter>
@@ -256,37 +285,79 @@ export default function LoanDetail() {
 const schema = z.object({
   amount_paid: z.string().refine((v) => v !== '' && !isNaN(Number(v)) && Number(v) > 0, 'Enter an amount greater than 0'),
   payment_method: z.string().optional(),
-  // 'credit' keeps any excess on the loan itself (the running prepaid_credit); any other value is a
-  // deposit product's code, meaning the excess is swept straight into that product instead.
-  excess_destination: z.string().default('credit'),
+  // Whenever the amount is more than the current installment needs, this says where the extra goes -
+  // 'balance' (lower this loan's own remaining principal), a deposit product's code, or "loan:<id>" for
+  // another active loan of this member. Left blank for an exact or partial payment, where there's no
+  // excess and nothing to choose.
+  excess_destination: z.string().optional(),
 });
 type Values = z.infer<typeof schema>;
 
+type PaymentResult = { payment: LoanPayment; loan: Loan; excess_deposit?: { account: { product_name: string }; transaction: { amount: Num } } | null; excess_loan?: { loan: Loan } | null };
+
+/** The backend only rejects a payment like this when there's an excess and no destination was given - see
+ *  settleLoanPayment's AppError(400, ..., { code: 'NEEDS_EXCESS_DESTINATION' }). Normally the form below
+ *  already has a destination selected by the time this could happen, so this is mostly a safety net. */
+function needsExcessDestination(err: unknown): number | null {
+  if (!axios.isAxiosError(err) || err.response?.status !== 400) return null;
+  const details = (err.response.data as { details?: { code?: string; excess_amount?: number } } | undefined)?.details;
+  return details?.code === 'NEEDS_EXCESS_DESTINATION' ? (details.excess_amount ?? 0) : null;
+}
+
 function PaymentDialog({ open, onOpenChange, loan, memberName, acctNo }: { open: boolean; onOpenChange: (o: boolean) => void; loan: Loan; memberName: string; acctNo?: string | null }) {
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { amount_paid: '', payment_method: 'CASH', excess_destination: 'credit' } });
+  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { amount_paid: '', payment_method: 'CASH', excess_destination: '' } });
   const errs = form.formState.errors;
-  const [receipt, setReceipt] = useState<{ payment: LoanPayment; loan: Loan; excess_deposit?: { account: { product_name: string }; transaction: { amount: Num } } | null }>();
+  const [receipt, setReceipt] = useState<PaymentResult>();
+  const [excessNotice, setExcessNotice] = useState<number | null>(null);
   const depositTypes = useDepositEntryTypes();
+  const otherLoans = useQuery({
+    queryKey: ['loans', 'member', loan.financial_info_id, 'other-active'],
+    enabled: open,
+    queryFn: () => api.get<Loan[]>('/loans', { financial_info_id: loan.financial_info_id, limit: 100 }),
+  });
+  const otherActiveLoans = (otherLoans.data ?? []).filter((l) => l.id !== loan.id && ['DISBURSED', 'ACTIVE', 'DEFAULTED'].includes(l.status));
+  // Whether there's still a future installment on THIS loan to reduce - "apply to this loan's balance"
+  // only makes sense then; on the very last installment there's nothing left in the schedule to lower.
+  const hasFutureInstallments = (loan.schedule ?? []).filter((s) => s.status !== 'PAID').length > 1;
   useEffect(() => {
-    if (open) form.reset({ amount_paid: '', payment_method: 'CASH', excess_destination: 'credit' });
-  }, [open, form]);
-  const save = useAction(
-    (v: Values) =>
-      api.post<{ payment: LoanPayment; loan: Loan; excess_deposit?: { account: { product_name: string }; transaction: { amount: Num } } | null }>('/loans/payments', {
+    if (open) {
+      form.reset({ amount_paid: '', payment_method: 'CASH', excess_destination: hasFutureInstallments ? 'balance' : (depositTypes.data?.[0]?.product_code ?? '') });
+      setExcessNotice(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, form, hasFutureInstallments, depositTypes.data?.[0]?.product_code]);
+
+  function destinationPayload(v: string) {
+    if (v === 'balance') return { type: 'balance' as const };
+    return v.startsWith('loan:') ? { type: 'loan' as const, loan_id: v.slice(5) } : { type: 'deposit' as const, product_code: v };
+  }
+
+  const qc = useQueryClient();
+  const invalidateAfterPayment = () => [['loans'], ['member'], ['members']].forEach((k) => qc.invalidateQueries({ queryKey: k }));
+
+  const save = useMutation({
+    mutationFn: (v: Values) =>
+      api.post<PaymentResult>('/loans/payments', {
         loan_id: loan.id,
         amount_paid: Number(v.amount_paid),
         ...(v.payment_method ? { payment_method: v.payment_method } : {}),
-        excess_destination: v.excess_destination === 'credit' ? { type: 'credit' } : { type: 'deposit', product_code: v.excess_destination },
+        ...(v.excess_destination ? { excess_destination: destinationPayload(v.excess_destination) } : {}),
       }),
-    {
-      success: 'Payment recorded',
-      invalidate: [['loans'], ['member'], ['members']],
-      onSuccess: (r) => {
-        onOpenChange(false);
-        setReceipt(r);
-      },
+    onSuccess: (r) => {
+      toast.success('Payment recorded');
+      invalidateAfterPayment();
+      onOpenChange(false);
+      setReceipt(r);
     },
-  );
+    onError: (err) => {
+      // the one 400 this form expects as a normal outcome rather than a failure (the amount typed turned
+      // out to be more than due and no destination was picked) - point at the field instead of a generic toast
+      const excessAmount = needsExcessDestination(err);
+      if (excessAmount !== null) setExcessNotice(excessAmount);
+      else toast.error(errorMessage(err));
+    },
+  });
+
   const meta = { memberName, acctNo, loanReference: loan.loan_reference, productName: loan.product_name };
   return (
     <>
@@ -294,7 +365,7 @@ function PaymentDialog({ open, onOpenChange, loan, memberName, acctNo }: { open:
         open={open}
         onOpenChange={onOpenChange}
         title="Record a payment"
-        description="Applied to the current installment first: penalty, then interest, then principal. The regular schedule amounts never change - any excess goes wherever you choose below."
+        description="Applied to the current installment first: penalty, then interest, then principal. Whatever's left over goes wherever you choose below."
         submitLabel="Record payment"
         pending={save.isPending}
         onSubmit={form.handleSubmit((v) => save.mutate(v))}
@@ -316,16 +387,24 @@ function PaymentDialog({ open, onOpenChange, loan, memberName, acctNo }: { open:
             </SelectContent>
           </Select>
         </Field>
-        <Field label="If this payment is more than what's currently due, the excess goes to">
+        <Field
+          label="If this payment includes more than what's currently due, the extra goes to"
+          error={excessNotice != null ? `This payment includes ${money(excessNotice)} more than what's due - pick a destination for it.` : undefined}
+        >
           <Select value={form.watch('excess_destination')} onValueChange={(v) => form.setValue('excess_destination', v)}>
             <SelectTrigger>
-              <SelectValue />
+              <SelectValue placeholder="Choose a destination" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="credit">Outstanding balance (credited toward this loan)</SelectItem>
+              {hasFutureInstallments && <SelectItem value="balance">This loan's outstanding balance</SelectItem>}
               {(depositTypes.data ?? []).map((t) => (
                 <SelectItem key={t.product_code} value={t.product_code}>
                   {t.product_name}
+                </SelectItem>
+              ))}
+              {otherActiveLoans.map((l) => (
+                <SelectItem key={l.id} value={`loan:${l.id}`}>
+                  Another loan - {l.product_name} ({l.loan_reference})
                 </SelectItem>
               ))}
             </SelectContent>
@@ -363,6 +442,14 @@ function PaymentDialog({ open, onOpenChange, loan, memberName, acctNo }: { open:
                     <span className="num font-medium">
                       {money(receipt.excess_deposit.transaction.amount)} → {receipt.excess_deposit.account.product_name}
                     </span>
+                  </div>
+                )}
+                {receipt.excess_loan && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Excess applied to</span>
+                    <Link to={`/loans/${receipt.excess_loan.loan.id}`} className="text-primary hover:underline">
+                      {receipt.excess_loan.loan.loan_reference}
+                    </Link>
                   </div>
                 )}
               </div>

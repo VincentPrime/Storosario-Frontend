@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { date, dateTime, money } from './format';
-import type { Loan, LoanScheduleRow, Num } from './types';
+import type { Loan, LoanAdjustment, LoanScheduleRow, Num } from './types';
 
 export interface LiveScheduleMeta {
   memberName: string;
@@ -24,26 +24,41 @@ function headerLines(meta: LiveScheduleMeta, loan: Loan): string[] {
   return lines;
 }
 
-// "Balance after" is the member's outstanding balance right after THIS installment's own payment -
-// it only ever appears on a row that actually has a payment recorded against it; a row still waiting
-// on its turn shows a dash, same as the top-of-document outstanding balance stays where it already was.
+// "Balance after" follows the original plan by default and shifts automatically wherever an excess
+// payment recalculated the schedule - see scheduleWithBalances on the backend. Each such recalculation
+// also leaves a visible "Excess Payment" line, interleaved below in date order, so the member/employee
+// can see exactly when and by how much the balance moved and why.
 const COLUMNS = ['#', 'Due date', 'Principal', 'Interest', 'Penalty', 'Total due', 'Status', 'Balance after'];
-function rowsFor(schedule: LoanScheduleRow[]): (string | Num)[][] {
-  return schedule.map((s) => [
-    s.installment_number,
-    date(s.due_date),
-    money(s.principal_due),
-    money(s.interest_due),
-    money(s.penalty_due ?? 0),
-    money(s.total_due),
-    s.status ?? '',
-    s.balance_after != null ? money(s.balance_after) : '—',
-  ]);
+
+type ScheduleLine = { adjustment: false; row: LoanScheduleRow } | { adjustment: true; row: LoanAdjustment };
+
+function mergedLines(schedule: LoanScheduleRow[], adjustments: LoanAdjustment[]): ScheduleLine[] {
+  return [...schedule.map((row) => ({ adjustment: false as const, row })), ...adjustments.map((row) => ({ adjustment: true as const, row }))].sort((a, b) => {
+    const da = new Date(a.adjustment ? a.row.adjustment_date : a.row.due_date).getTime();
+    const db = new Date(b.adjustment ? b.row.adjustment_date : b.row.due_date).getTime();
+    return da !== db ? da - db : a.adjustment && !b.adjustment ? 1 : !a.adjustment && b.adjustment ? -1 : 0;
+  });
+}
+
+function rowsForPdf(lines: ScheduleLine[]) {
+  return lines.map((l) =>
+    l.adjustment
+      ? ['', dateTime(l.row.adjustment_date), { content: `${l.row.description}${l.row.payment_reference ? ` (${l.row.payment_reference})` : ''}`, colSpan: 3 }, money(l.row.amount), 'Adjustment', '']
+      : [l.row.installment_number, date(l.row.due_date), money(l.row.principal_due), money(l.row.interest_due), money(l.row.penalty_due ?? 0), money(l.row.total_due), l.row.status ?? '', l.row.balance_after != null ? money(l.row.balance_after) : '—'],
+  );
+}
+
+function rowsForHtml(lines: ScheduleLine[]): string[] {
+  return lines.map((l) =>
+    l.adjustment
+      ? `<tr class="adjustment"><td></td><td>${dateTime(l.row.adjustment_date)}</td><td class="num" colspan="3">${l.row.description}${l.row.payment_reference ? ` (${l.row.payment_reference})` : ''}</td><td class="num">${money(l.row.amount)}</td><td>Adjustment</td><td></td></tr>`
+      : `<tr class="${l.row.status === 'PAID' ? 'paid' : ''}"><td>${l.row.installment_number}</td><td>${date(l.row.due_date)}</td><td class="num">${money(l.row.principal_due)}</td><td class="num">${money(l.row.interest_due)}</td><td class="num">${money(l.row.penalty_due ?? 0)}</td><td class="num">${money(l.row.total_due)}</td><td>${l.row.status ?? ''}</td><td class="num">${l.row.balance_after != null ? money(l.row.balance_after) : '—'}</td></tr>`,
+  );
 }
 
 /** Builds a client-side PDF of the loan's current, live repayment schedule and saves it - nothing is sent to the server. */
 export function downloadLoanLiveSchedulePdf(meta: LiveScheduleMeta, loan: Loan) {
-  const schedule = loan.schedule ?? [];
+  const lines = mergedLines(loan.schedule ?? [], loan.adjustments ?? []);
   const doc = new jsPDF({ unit: 'pt' });
   doc.setFontSize(14);
   doc.text('Sto. Rosario Credit & Development Cooperative', 40, 40);
@@ -56,11 +71,13 @@ export function downloadLoanLiveSchedulePdf(meta: LiveScheduleMeta, loan: Loan) 
   autoTable(doc, {
     startY: 78 + ls.length * 14 + 10,
     head: [COLUMNS],
-    body: rowsFor(schedule),
+    body: rowsForPdf(lines),
     styles: { fontSize: 8, cellPadding: 4 },
     headStyles: { fillColor: [9, 64, 47] },
     didParseCell: (d) => {
-      if (d.section === 'body' && schedule[d.row.index]?.status === 'PAID') d.cell.styles.textColor = [120, 120, 120];
+      const l = lines[d.row.index];
+      if (d.section === 'body' && l?.adjustment) d.cell.styles.fontStyle = 'italic';
+      else if (d.section === 'body' && l && !l.adjustment && l.row.status === 'PAID') d.cell.styles.textColor = [120, 120, 120];
     },
   });
 
@@ -69,7 +86,7 @@ export function downloadLoanLiveSchedulePdf(meta: LiveScheduleMeta, loan: Loan) 
 
 /** Opens the browser print dialog with just the updated schedule, formatted for paper. */
 export function printLoanLiveSchedule(meta: LiveScheduleMeta, loan: Loan) {
-  const schedule = loan.schedule ?? [];
+  const lines = mergedLines(loan.schedule ?? [], loan.adjustments ?? []);
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
@@ -79,12 +96,7 @@ export function printLoanLiveSchedule(meta: LiveScheduleMeta, loan: Loan) {
   iframe.style.border = '0';
   document.body.appendChild(iframe);
 
-  const rowsHtml = rowsFor(schedule)
-    .map(
-      (r, i) =>
-        `<tr class="${schedule[i]?.status === 'PAID' ? 'paid' : ''}"><td>${r[0]}</td><td>${r[1]}</td><td class="num">${r[2]}</td><td class="num">${r[3]}</td><td class="num">${r[4]}</td><td class="num">${r[5]}</td><td>${r[6]}</td><td class="num">${r[7]}</td></tr>`,
-    )
-    .join('');
+  const rowsHtml = rowsForHtml(lines).join('');
 
   const html = `<!doctype html>
 <html>
@@ -102,6 +114,7 @@ export function printLoanLiveSchedule(meta: LiveScheduleMeta, loan: Loan) {
   th { background: #09402f; color: #fff; }
   td.num, th.num { text-align: right; }
   tr.paid td { color: #888; }
+  tr.adjustment td { font-style: italic; background: #f5f5f0; color: #555; }
   @page { margin: 18mm 14mm; }
 </style>
 </head>

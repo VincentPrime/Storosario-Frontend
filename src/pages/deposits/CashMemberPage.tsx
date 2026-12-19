@@ -101,7 +101,10 @@ export default function CashMemberPage() {
                   <TableCell>
                     <Badge title={t.description ?? undefined} variant={txnBadgeVariant(t.kind)}>{t.transaction_name}</Badge>
                   </TableCell>
-                  <TableCell>{t.product_name}</TableCell>
+                  <TableCell>
+                    <p>{t.product_name}</p>
+                    {t.description && <p className="text-xs text-muted-foreground">{t.description}</p>}
+                  </TableCell>
                   <TableCell className="num text-right font-medium">
                     {txnSign(t.kind)}
                     {money(t.amount)}
