@@ -28,12 +28,17 @@ const STAFF_ALL: EmployeeRole[] = ['loans', 'accounting', 'teller', 'admin'];
 const STAFF_NAV: NavItem[] = [
   // the GM has no dashboard of their own - Approved Loans is their only section
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, roles: STAFF_ALL },
-  { to: '/members', label: 'Members', icon: Users, roles: STAFF_ALL },
+  // Marketing (member registration/membership information only) gets its own roles list here, since
+  // adding it to STAFF_ALL would also expose Dashboard/Deposits/Loans, which it must never see.
+  { to: '/members', label: 'Members', icon: Users, roles: [...STAFF_ALL, 'marketing'] },
   { to: '/deposits', label: 'Deposits', icon: PiggyBank, roles: STAFF_ALL },
   { to: '/loans', label: 'Loans', icon: HandCoins, roles: STAFF_ALL },
   { to: '/loan-payment', label: 'Loan Payment', icon: HandCoins, roles: ['teller', 'admin'] },
   { to: '/loans/gm-pending', label: 'Approved Loans', icon: ClipboardCheck, roles: ['gm', 'admin'] },
   { to: '/accounting', label: 'Accounting', icon: Calculator, roles: ['accounting', 'admin'] },
+  // Service Fee / CISP / PARAMOUNT accumulated collections - Accounting only (not even Admin), matching
+  // the backend's own GET /loans/collections restriction.
+  { to: '/loans/collections', label: 'Loan Collections', icon: Calculator, roles: ['accounting'] },
   { to: '/loan-staff', label: 'Loans accounts', icon: UserRoundCog, roles: ['loans', 'admin'], loanSupervisor: true },
   { to: '/branches', label: 'Branches', icon: Building2, roles: ['admin'] },
   { to: '/cash-staff', label: 'Cash accounts', icon: UserRoundCog, roles: ['teller', 'admin'], cashSupervisor: true },

@@ -47,7 +47,7 @@ export const initials = (name: string) =>
     .join('');
 
 /** Badge tone + amount sign for one ledger entry (deposit, withdrawal, or loan payment). */
-export function txnBadgeVariant(kind: 'deposit' | 'withdrawal' | 'loan_payment'): 'success' | 'warning' | 'info' {
-  return kind === 'withdrawal' ? 'warning' : kind === 'loan_payment' ? 'info' : 'success';
+export function txnBadgeVariant(kind: 'deposit' | 'withdrawal' | 'loan_payment' | 'loan_collection'): 'success' | 'warning' | 'info' {
+  return kind === 'withdrawal' ? 'warning' : kind === 'loan_payment' || kind === 'loan_collection' ? 'info' : 'success';
 }
-export const txnSign = (kind: 'deposit' | 'withdrawal' | 'loan_payment') => (kind === 'deposit' ? '+' : '−');
+export const txnSign = (kind: 'deposit' | 'withdrawal' | 'loan_payment' | 'loan_collection') => (kind === 'deposit' ? '+' : '−');

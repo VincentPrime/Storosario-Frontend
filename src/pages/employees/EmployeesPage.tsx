@@ -21,12 +21,13 @@ import { useAuth } from '@/context/auth';
 import { fullName, label, roleLabel } from '@/lib/format';
 import type { CashAccess, Employee, EmployeeRole, LoanAccess } from '@/lib/types';
 
-const ROLES: EmployeeRole[] = ['teller', 'loans', 'gm', 'accounting', 'admin', 'superadmin'];
+const ROLES: EmployeeRole[] = ['teller', 'loans', 'gm', 'accounting', 'marketing', 'admin', 'superadmin'];
 const ROLE_HINT: Record<EmployeeRole, string> = {
   teller: 'Cash: registers members, opens accounts, posts deposits and withdrawals',
   loans: 'Files, reviews and approves loan applications, disburses loans',
   gm: 'General Manager: approves loan applications of ₱50,000 and up before they can be released',
   accounting: 'Manages the chart of accounts and journal entries',
+  marketing: 'Registers members and manages membership information only - no access to deposits, loans or accounting',
   admin: 'Manages branches, products, staff and access',
   superadmin: 'Unrestricted access',
 };
@@ -41,7 +42,7 @@ const createSchema = z.object({
   cash_access: z.enum(['supervisor', 'withdraw', 'deposit', 'both']).optional(),
   username: z.string().trim().min(3, 'At least 3 characters').max(255),
   password: z.string().min(8, 'At least 8 characters'),
-  role: z.enum(['loans', 'accounting', 'teller', 'gm', 'admin', 'superadmin']),
+  role: z.enum(['loans', 'accounting', 'teller', 'gm', 'admin', 'superadmin', 'marketing']),
 });
 type CreateValues = z.infer<typeof createSchema>;
 const createRules = createSchema

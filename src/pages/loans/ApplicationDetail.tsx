@@ -139,7 +139,16 @@ export default function ApplicationDetail() {
                     { label: 'Amount requested', value: <span className="num font-display text-lg">{money(a.requested_amount)}</span> },
                     { label: 'Term', value: `${a.requested_term} months` },
                     { label: 'Payment frequency', value: frequencyLabel(a.payment_frequency) },
-                    { label: 'Fixed retention', value: `${Number(a.fixed_retention)}%` },
+                    { label: 'Fixed retention (2%)', value: money(a.retention_amount) },
+                    {
+                      label: a.insurance_provider ? `Loan insurance (${a.insurance_provider}${a.insurance_rate_pct != null ? `, ${Number(a.insurance_rate_pct)}%` : ''})` : 'Loan insurance',
+                      value: money(a.insurance_amount),
+                    },
+                    { label: `Service fee${a.service_fee_rate_pct != null ? ` (${Number(a.service_fee_rate_pct)}%)` : ''}`, value: money(a.service_fee_amount) },
+                    {
+                      label: 'Net proceeds',
+                      value: <span className="num font-semibold">{money(Number(a.requested_amount) - Number(a.retention_amount) - Number(a.insurance_amount) - Number(a.service_fee_amount))}</span>,
+                    },
                     { label: 'Remarks', value: a.remarks },
                   ]}
                 />

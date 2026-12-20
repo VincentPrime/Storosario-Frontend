@@ -24,6 +24,7 @@ export default function CashMemberPage() {
   const m = data?.member;
   const s = data?.summary;
   const txns = data?.transactions ?? [];
+  const loans = data?.loans ?? [];
 
   return (
     <>
@@ -76,6 +77,31 @@ export default function CashMemberPage() {
             )}
           </CardContent>
         </Card>
+
+        {loans.length > 0 && (
+          <Card className="lg:col-span-3">
+            <CardHeader>
+              <CardTitle>Loans</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {loans.map((l) => (
+                <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+                  <div>
+                    <p className="font-medium">
+                      {l.product_name} · {l.loan_reference}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {l.term_months} months · <StatusBadge status={l.status} /> · Outstanding {money(l.outstanding_principal)}
+                    </p>
+                  </div>
+                  <Button asChild variant="outline" size="sm">
+                    <Link to={`/loans/${l.id}`}>Open loan · payments & passbook</Link>
+                  </Button>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
 
         <Card className="overflow-hidden lg:col-span-2">
           <CardHeader>

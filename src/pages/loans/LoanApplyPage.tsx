@@ -35,11 +35,12 @@ const schema = z.object({
   requested_amount: z.string().refine((v) => v !== '' && !isNaN(Number(v)) && Number(v) > 0, 'Enter an amount greater than 0'),
   requested_term: z.string().min(1, 'Choose a term'),
   payment_frequency: z.enum(['MONTHLY', 'WEEKLY', 'SEMI_MONTHLY']),
-  fixed_retention: z.string().refine((v) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= 0 && Number(v) <= 100, 'Enter 0 to 100, with up to 2 decimals'),
+  // Blank = use the computed 2% amount as-is. Filled in = an override of the peso amount only; the 2% rate itself can't be changed.
+  retention_amount: z.string().refine((v) => v === '' || (/^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= 0), 'Enter a non-negative amount, with up to 2 decimals'),
   remarks: z.string().optional(),
 });
 type Values = z.infer<typeof schema>;
-const blank: Values = { loan_product_id: '', requested_amount: '', requested_term: '', payment_frequency: 'MONTHLY', fixed_retention: '2', remarks: '' };
+const blank: Values = { loan_product_id: '', requested_amount: '', requested_term: '', payment_frequency: 'MONTHLY', retention_amount: '', remarks: '' };
 
 /** A full page (it scrolls) for filing a loan application for one member: who they are, what they hold, and what they would pay. */
 export default function LoanApplyPage() {
@@ -70,11 +71,17 @@ export default function LoanApplyPage() {
   const amountNum = Number(pAmount);
   const previewOn = !!pId && !!pTerm && pAmount !== '' && amountNum > 0;
   const preview = useQuery({
-    queryKey: ['loan-preview', activeBranch, pId, amountNum, pTerm],
+    queryKey: ['loan-preview', activeBranch, pId, amountNum, pTerm, finId],
     enabled: previewOn,
     retry: false,
-    queryFn: () => api.post<LoanPreview>('/loans/preview', { loan_product_id: pId, amount: amountNum, term: Number(pTerm) }),
+    queryFn: () => api.post<LoanPreview>('/loans/preview', { loan_product_id: pId, amount: amountNum, term: Number(pTerm), financial_info_id: finId }),
   });
+
+  // the retention AMOUNT field starts out blank (meaning "use the computed 2%"); once the preview's
+  // computed amount is known, show it as the placeholder/value so the loan officer sees a real number,
+  // but still only send an override to the backend if they actually typed something themselves.
+  const retentionText = form.watch('retention_amount');
+  const computedRetention = preview.data?.deductions.retention_amount;
 
   // Approved-By chain: resolved from the amount alone (before the application even exists), refreshed with the same debounce
   const approvalAmount = Number(useDebounce(amountText.trim()));
@@ -98,7 +105,7 @@ export default function LoanApplyPage() {
         requested_amount: Number(v.requested_amount),
         requested_term: Number(v.requested_term),
         payment_frequency: v.payment_frequency,
-        fixed_retention: Number(v.fixed_retention),
+        ...(v.retention_amount.trim() !== '' ? { retention_amount: Number(v.retention_amount) } : {}),
         ...(v.remarks ? { remarks: v.remarks } : {}),
         ...(approval.data?.approved_by_1.editable && approvedBy1Id ? { approved_by_1_id: approvedBy1Id } : {}),
       }),
@@ -238,13 +245,66 @@ export default function LoanApplyPage() {
                     )}
                   />
                 </Field>
-                <Field label="Fixed retention (%)" error={errs.fixed_retention?.message} hint="Starts at 2%. Change it only when needed.">
-                  <Input inputMode="decimal" {...form.register('fixed_retention')} aria-invalid={!!errs.fixed_retention} />
+                <Field
+                  label="Retention amount (₱)"
+                  error={errs.retention_amount?.message}
+                  hint={computedRetention != null ? `Rate is fixed at 2% - computed amount is ${money(computedRetention)}. Change it only when needed.` : 'Rate is fixed at 2% of the amount requested. Change the computed peso amount only when needed.'}
+                >
+                  <Input inputMode="decimal" placeholder={computedRetention != null ? Number(computedRetention).toFixed(2) : '0.00'} {...form.register('retention_amount')} aria-invalid={!!errs.retention_amount} />
                 </Field>
               </div>
               <Field label="Remarks">
                 <Textarea rows={3} {...form.register('remarks')} />
               </Field>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Loan summary</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {!preview.data ? (
+                <p className="text-sm text-muted-foreground">Fill in the amount and term to see the full breakdown - interest, deductions, and the net amount the member will actually receive.</p>
+              ) : (
+                (() => {
+                  const effectiveRetention = retentionText.trim() !== '' ? Number(retentionText) : Number(preview.data.deductions.retention_amount);
+                  const totalDeductions = effectiveRetention + Number(preview.data.deductions.insurance_amount) + Number(preview.data.deductions.service_fee_amount);
+                  const row = preview.data.rows.find((r) => r.frequency === frequency) ?? preview.data.rows[0];
+                  const totalObligation = preview.data.amount + Number(row.total_interest);
+                  const netProceeds = preview.data.amount - totalDeductions;
+                  return (
+                    <>
+                      <DeductionRow label="Original loan amount" amount={preview.data.amount} />
+                      <DeductionRow label="Interest amount" amount={row.total_interest} note={`${row.finance_charge_pct.toFixed(2)}% of the loan, over the full term`} />
+                      <div className="flex items-center justify-between border-t pt-2">
+                        <span className="text-sm font-semibold">Total loan obligation</span>
+                        <span className="num text-base font-semibold">{money(totalObligation)}</span>
+                      </div>
+                      <div className="pt-2" />
+                      <DeductionRow label="Fixed retention (2%)" amount={effectiveRetention} note="Credited to the member's Special Deposit at release" />
+                      <DeductionRow
+                        label={preview.data.deductions.insurance_provider ? `Loan insurance (${preview.data.deductions.insurance_provider}${preview.data.deductions.insurance_rate_pct != null ? `, ${Number(preview.data.deductions.insurance_rate_pct)}%` : ''})` : 'Loan insurance'}
+                        amount={preview.data.deductions.insurance_amount}
+                        note={preview.data.deductions.insurance_provider ? 'Collected - not deposited to any account' : preview.data.deductions.age != null && preview.data.deductions.age >= 70 ? 'None - member is 70 or older' : 'Member age on file is needed to determine the provider'}
+                      />
+                      <DeductionRow label={`Service fee${preview.data.deductions.service_fee_rate_pct != null ? ` (${Number(preview.data.deductions.service_fee_rate_pct)}%)` : ''}`} amount={preview.data.deductions.service_fee_amount} note="Collected - not deposited to any account" />
+                      <div className="flex items-center justify-between border-t pt-2">
+                        <span className="text-sm font-semibold">Total deductions</span>
+                        <span className="num text-base font-semibold">{money(totalDeductions)}</span>
+                      </div>
+                      <div className="flex items-center justify-between border-t pt-2">
+                        <span className="text-sm font-semibold">Net loan proceeds (amount member receives)</span>
+                        <span className="num text-base font-semibold">{money(netProceeds)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm text-muted-foreground">Outstanding balance at release</span>
+                        <span className="num text-sm text-muted-foreground">{money(totalObligation)}</span>
+                      </div>
+                    </>
+                  );
+                })()
+              )}
             </CardContent>
           </Card>
 
@@ -311,6 +371,18 @@ export default function LoanApplyPage() {
         </div>
       </div>
     </>
+  );
+}
+
+function DeductionRow({ label, amount, note }: { label: string; amount: number | string; note?: string }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <p className="text-sm">{label}</p>
+        {note && <p className="text-xs text-muted-foreground">{note}</p>}
+      </div>
+      <span className="num shrink-0 text-sm font-medium">{money(amount)}</span>
+    </div>
   );
 }
 

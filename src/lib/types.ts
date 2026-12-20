@@ -1,7 +1,7 @@
 // Types mirror the PostgreSQL schema + the backend responses.
 // NOTE: pg returns NUMERIC columns as strings, so money/rates are `Num` (string | number).
 
-export type EmployeeRole = 'loans' | 'accounting' | 'teller' | 'gm' | 'admin' | 'superadmin';
+export type EmployeeRole = 'loans' | 'accounting' | 'teller' | 'gm' | 'admin' | 'superadmin' | 'marketing';
 export type Num = string | number;
 export type PaymentFrequency = 'MONTHLY' | 'WEEKLY' | 'SEMI_MONTHLY';
 export type LoanLevel = 'supervisor' | 'regular';
@@ -157,7 +157,7 @@ export interface DepositResult {
 }
 
 /** One row of a member's deposit / withdrawal history (all of their accounts). */
-export type MemberTxnKind = 'deposit' | 'withdrawal' | 'loan_payment';
+export type MemberTxnKind = 'deposit' | 'withdrawal' | 'loan_payment' | 'loan_collection';
 
 /** One entry in a member's ledger - a deposit, a withdrawal, or a loan payment, all in one combined history. */
 export interface MemberTxn {
@@ -175,10 +175,67 @@ export interface MemberTxn {
   kind: MemberTxnKind;
 }
 
+export interface MemberLoanSummary {
+  id: string;
+  loan_reference: string;
+  term_months: number;
+  status: string;
+  outstanding_principal: Num;
+  product_name: string;
+}
+
 export interface MemberOverview {
   member: Member;
   summary: MemberSummary | null;
   transactions: MemberTxn[];
+  loans: MemberLoanSummary[];
+}
+
+export interface LoanPassbookRow {
+  id: string;
+  date: string;
+  amount_paid: Num;
+  balance_after: Num;
+  loan_reference: string;
+  payment_reference: string;
+  teller_name: string | null;
+}
+
+export interface LoanCollectionEntry {
+  id: string;
+  collection_type: 'SERVICE_FEE' | 'CISP' | 'PARAMOUNT';
+  amount: Num;
+  rate_pct: Num | null;
+  collected_at: string;
+  loan_reference: string;
+  member_name: string;
+  acct_no: string | null;
+}
+
+export interface LoanCollections {
+  totals: { SERVICE_FEE: number; CISP: number; PARAMOUNT: number };
+  entries: LoanCollectionEntry[];
+}
+
+export interface LoanPassbook {
+  loan: {
+    id: string;
+    loan_reference: string;
+    term_months: number;
+    product_name: string;
+    released_amount: Num;
+    interest_amount: Num;
+    total_obligation: Num;
+    retention_amount: Num;
+    insurance_provider: 'CISP' | 'PARAMOUNT' | null;
+    insurance_amount: Num;
+    service_fee_amount: Num;
+    total_deductions: Num;
+    net_proceeds: Num;
+  };
+  mpay: Num | null;
+  due_date: string | null;
+  rows: LoanPassbookRow[];
 }
 
 export interface DepositTxnType {
@@ -266,10 +323,23 @@ export interface LoanPreviewRow {
   finance_charge_pct: number;
   basis: 'sheet' | 'provisional';
 }
+export interface LoanDeductions {
+  age: number | null;
+  retention_rate_pct: number;
+  retention_amount: Num;
+  insurance_provider: 'CISP' | 'PARAMOUNT' | null;
+  insurance_rate_pct: Num | null;
+  insurance_amount: Num;
+  service_fee_rate_pct: Num | null;
+  service_fee_amount: Num;
+  net_proceeds: Num;
+}
+
 export interface LoanPreview {
   product: { id: string; product_name: string; interest_rate: number };
   amount: number;
   term: number;
+  deductions: LoanDeductions;
   rows: LoanPreviewRow[];
 }
 
@@ -286,8 +356,14 @@ export interface LoanApplication {
   application_date: string;
   status: ApplicationStatus;
   payment_frequency: PaymentFrequency;
-  /** Fixed Retention %, default 2 */
+  /** Fixed Retention %, always 2 now - the rate is no longer editable */
   fixed_retention: Num;
+  retention_amount: Num;
+  insurance_provider: 'CISP' | 'PARAMOUNT' | null;
+  insurance_rate_pct: Num | null;
+  insurance_amount: Num;
+  service_fee_rate_pct: Num | null;
+  service_fee_amount: Num;
   remarks: string | null;
   product_name?: string;
   history?: ApprovalHistory[];
@@ -356,6 +432,12 @@ export interface Loan {
   status: LoanStatus;
   payment_frequency: PaymentFrequency;
   fixed_retention: Num;
+  retention_amount: Num;
+  insurance_provider: 'CISP' | 'PARAMOUNT' | null;
+  insurance_rate_pct: Num | null;
+  insurance_amount: Num;
+  service_fee_rate_pct: Num | null;
+  service_fee_amount: Num;
   schedule?: LoanScheduleRow[];
   /** Why the balance moved outside the normal plan - currently just excess payments that reduced the
    *  outstanding principal and triggered a schedule recalculation. Empty unless that has happened. */
@@ -389,6 +471,12 @@ export interface LoanDisclosure {
   total_finance_charge: Num;
   total_payable: Num;
   net_proceeds: Num;
+  retention_amount: Num;
+  insurance_provider: 'CISP' | 'PARAMOUNT' | null;
+  insurance_rate_pct: Num | null;
+  insurance_amount: Num;
+  service_fee_rate_pct: Num | null;
+  service_fee_amount: Num;
   finance_charge_pct: Num;
 }
 

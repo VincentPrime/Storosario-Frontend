@@ -20,6 +20,9 @@ function rows(d: LoanDisclosure): [string, string][] {
     ['Loan date', d.loan_date ? date(d.loan_date) : 'Not yet disbursed'],
     ['(a) Total amount of the loan', money(d.principal_amount)],
     ['(b) Finance charge (total interest over the full term)', money(d.total_finance_charge)],
+    ['Less: Fixed retention (2%)', money(d.retention_amount)],
+    ['Less: Loan insurance' + (d.insurance_provider ? ` (${d.insurance_provider})` : ''), money(d.insurance_amount)],
+    ['Less: Service fee', money(d.service_fee_amount)],
     ['(c) Net proceeds released to the member', money(d.net_proceeds)],
     ['(d) Finance charge as a % of the loan amount', `${toNumber(d.finance_charge_pct).toFixed(2)}%`],
     ['Total amount payable (principal + finance charge)', money(d.total_payable)],
@@ -27,7 +30,7 @@ function rows(d: LoanDisclosure): [string, string][] {
 }
 
 const NOTE =
-  'Interest is computed on the diminishing balance: charged only on the outstanding principal at the start of each monthly installment period, per CDA Memorandum Circular No. 2012-05 (Rules Implementing the Truth in Lending Act, RA 3765). No amount is deducted from the loan proceeds at release.';
+  'Interest is computed on the diminishing balance: charged only on the outstanding principal at the start of each monthly installment period, per CDA Memorandum Circular No. 2012-05 (Rules Implementing the Truth in Lending Act, RA 3765). Fixed Retention, Loan Insurance and Service Fee are deducted from the proceeds at release; Fixed Retention is credited to the member\'s own Special Deposit account.';
 
 export function downloadDisclosureStatementPdf(d: LoanDisclosure) {
   const doc = new jsPDF({ unit: 'pt' });

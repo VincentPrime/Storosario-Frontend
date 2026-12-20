@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
-import { ArrowLeft, Banknote, Download, FileText, HandCoins, Printer, Table2 } from 'lucide-react';
+import { ArrowLeft, Banknote, BookOpen, Download, FileText, HandCoins, Printer, Table2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useParams } from 'react-router-dom';
@@ -25,7 +25,8 @@ import { downloadPaymentReceiptPdf, printPaymentReceipt } from '@/lib/paymentRec
 import { downloadLoanLiveSchedulePdf, printLoanLiveSchedule } from '@/lib/loanLiveSchedulePrint';
 import { downloadLoanSchedulePdf, printLoanSchedule, type ScheduleMeta } from '@/lib/loanSchedulePrint';
 import { downloadDisclosureStatementPdf, printDisclosureStatement } from '@/lib/disclosureStatementPrint';
-import type { Loan, LoanDisclosure, LoanPayment, LoanPreview, Num } from '@/lib/types';
+import { printNewLoanPassbook, printOldLoanPassbook } from '@/lib/passbookPrint';
+import type { Loan, LoanDisclosure, LoanPassbook, LoanPayment, LoanPreview, Num } from '@/lib/types';
 
 const METHODS = ['CASH', 'CHECK', 'BANK_TRANSFER', 'PAYROLL_DEDUCTION', 'ONLINE'];
 
@@ -37,6 +38,7 @@ export default function LoanDetail() {
   const [paying, setPaying] = useState(false);
   const [prePrinting, setPrePrinting] = useState(false);
   const [disclosing, setDisclosing] = useState(false);
+  const [printingPassbook, setPrintingPassbook] = useState(false);
 
   const loan = useQuery({ queryKey: ['loans', id], queryFn: () => api.get<Loan>(`/loans/${id}`) });
   const payments = useQuery({ queryKey: ['loans', id, 'payments'], queryFn: () => api.get<LoanPayment[]>(`/loans/${id}/payments`) });
@@ -62,6 +64,10 @@ export default function LoanDetail() {
   });
   const canPay = l && ['DISBURSED', 'ACTIVE', 'DEFAULTED'].includes(l.status);
   const totals = schedule.reduce((t, s) => ({ p: t.p + toNumber(s.principal_due), i: t.i + toNumber(s.interest_due), pen: t.pen + toNumber(s.penalty_due), all: t.all + toNumber(s.total_due) }), { p: 0, i: 0, pen: 0, all: 0 });
+  // what the member still has to pay in total, principal AND interest both - not just the outstanding
+  // principal below, which only tracks what's left of the principal itself
+  const remainingInterest = schedule.filter((s) => s.status !== 'PAID').reduce((sum, s) => sum + toNumber(s.interest_due), 0);
+  const totalOutstandingBalance = l ? toNumber(l.outstanding_principal) + remainingInterest : 0;
 
   return (
     <>
@@ -92,6 +98,11 @@ export default function LoanDetail() {
                   <Banknote /> Disburse loan
                 </Button>
               )}
+              {l.status !== 'APPROVED_FOR_RELEASING' && hasRole('teller', 'admin') && (
+                <Button variant="outline" onClick={() => setPrintingPassbook(true)}>
+                  <BookOpen /> Print passbook
+                </Button>
+              )}
               {canPay && hasRole('teller', 'admin') && (
                 <Button onClick={() => setPaying(true)}>
                   <HandCoins /> Record payment
@@ -105,19 +116,21 @@ export default function LoanDetail() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {l ? (
           <>
-            <Stat tone="accent" title="Outstanding principal" value={money(l.outstanding_principal)} />
-            <Stat title="Principal" value={money(l.principal_amount)} />
+            <Stat tone="accent" title="Total outstanding balance" value={money(totalOutstandingBalance)} hint="Remaining principal + remaining interest" />
+            <Stat title="Outstanding principal" value={money(l.outstanding_principal)} />
+            <Stat title="Original loan amount" value={money(l.principal_amount)} />
             <Stat title="Loan date" value={date(l.loan_date)} />
-            {toNumber(l.prepaid_credit) > 0 ? (
-              <Stat tone="accent" title="Credit on file" value={money(l.prepaid_credit!)} hint="Applied toward the next installment(s)" />
-            ) : (
-              <Stat title="Maturity" value={date(l.maturity_date)} hint={l.maturity_date ? undefined : 'Set on disbursement'} />
-            )}
           </>
         ) : (
           [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28" />)
         )}
       </div>
+      {l && (toNumber(l.prepaid_credit) > 0 || l.maturity_date) && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {toNumber(l.prepaid_credit) > 0 && <Stat tone="accent" title="Credit on file" value={money(l.prepaid_credit!)} hint="Applied toward the next installment(s)" />}
+          <Stat title="Maturity" value={date(l.maturity_date)} hint={l.maturity_date ? undefined : 'Set on disbursement'} />
+        </div>
+      )}
 
       <Card className="mt-6 overflow-hidden">
         <CardHeader className="flex-row items-center justify-between space-y-0">
@@ -278,6 +291,7 @@ export default function LoanDetail() {
         />
       )}
       {l && <DisclosureDialog open={disclosing} onOpenChange={setDisclosing} loanId={l.id} />}
+      {l && <PassbookDialog open={printingPassbook} onOpenChange={setPrintingPassbook} loanId={l.id} />}
     </>
   );
 }
@@ -304,11 +318,19 @@ function needsExcessDestination(err: unknown): number | null {
   return details?.code === 'NEEDS_EXCESS_DESTINATION' ? (details.excess_amount ?? 0) : null;
 }
 
+/** Partial payments are no longer accepted - see settleLoanPayment's AppError(400, ..., { code: 'UNDERPAYMENT' }). */
+function underpaymentDue(err: unknown): number | null {
+  if (!axios.isAxiosError(err) || err.response?.status !== 400) return null;
+  const details = (err.response.data as { details?: { code?: string; amount_due?: number } } | undefined)?.details;
+  return details?.code === 'UNDERPAYMENT' ? (details.amount_due ?? 0) : null;
+}
+
 function PaymentDialog({ open, onOpenChange, loan, memberName, acctNo }: { open: boolean; onOpenChange: (o: boolean) => void; loan: Loan; memberName: string; acctNo?: string | null }) {
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { amount_paid: '', payment_method: 'CASH', excess_destination: '' } });
   const errs = form.formState.errors;
   const [receipt, setReceipt] = useState<PaymentResult>();
   const [excessNotice, setExcessNotice] = useState<number | null>(null);
+  const [underpaymentNotice, setUnderpaymentNotice] = useState<number | null>(null);
   const depositTypes = useDepositEntryTypes();
   const otherLoans = useQuery({
     queryKey: ['loans', 'member', loan.financial_info_id, 'other-active'],
@@ -323,6 +345,7 @@ function PaymentDialog({ open, onOpenChange, loan, memberName, acctNo }: { open:
     if (open) {
       form.reset({ amount_paid: '', payment_method: 'CASH', excess_destination: hasFutureInstallments ? 'balance' : (depositTypes.data?.[0]?.product_code ?? '') });
       setExcessNotice(null);
+      setUnderpaymentNotice(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, form, hasFutureInstallments, depositTypes.data?.[0]?.product_code]);
@@ -350,10 +373,15 @@ function PaymentDialog({ open, onOpenChange, loan, memberName, acctNo }: { open:
       setReceipt(r);
     },
     onError: (err) => {
-      // the one 400 this form expects as a normal outcome rather than a failure (the amount typed turned
-      // out to be more than due and no destination was picked) - point at the field instead of a generic toast
+      setExcessNotice(null);
+      setUnderpaymentNotice(null);
+      // the two 400s this form expects as a normal outcome rather than a failure - point at the field
+      // instead of a generic toast: the amount typed was more than due and no destination was picked, or
+      // the amount typed was LESS than what's currently due (partial payments are no longer accepted)
       const excessAmount = needsExcessDestination(err);
+      const dueAmount = underpaymentDue(err);
       if (excessAmount !== null) setExcessNotice(excessAmount);
+      else if (dueAmount !== null) setUnderpaymentNotice(dueAmount);
       else toast.error(errorMessage(err));
     },
   });
@@ -370,8 +398,8 @@ function PaymentDialog({ open, onOpenChange, loan, memberName, acctNo }: { open:
         pending={save.isPending}
         onSubmit={form.handleSubmit((v) => save.mutate(v))}
       >
-        <Field label="Amount (₱)" error={errs.amount_paid?.message}>
-          <Input inputMode="decimal" placeholder="0.00" autoFocus {...form.register('amount_paid')} aria-invalid={!!errs.amount_paid} />
+        <Field label="Amount (₱)" error={errs.amount_paid?.message ?? (underpaymentNotice != null ? `Partial payments aren't accepted - the full amount currently due is ${money(underpaymentNotice)}.` : undefined)}>
+          <Input inputMode="decimal" placeholder="0.00" autoFocus {...form.register('amount_paid')} aria-invalid={!!errs.amount_paid || underpaymentNotice != null} />
         </Field>
         <Field label="Payment method">
           <Select value={form.watch('payment_method')} onValueChange={(v) => form.setValue('payment_method', v)}>
@@ -522,6 +550,18 @@ function DisclosureDialog({ open, onOpenChange, loanId }: { open: boolean; onOpe
                 </span>
               </div>
               <div className="flex justify-between">
+                <span className="text-muted-foreground">Fixed retention (2%)</span>
+                <span className="num font-medium">{money(d.retention_amount)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">{d.insurance_provider ? `Loan insurance (${d.insurance_provider})` : 'Loan insurance'}</span>
+                <span className="num font-medium">{money(d.insurance_amount)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Service fee</span>
+                <span className="num font-medium">{money(d.service_fee_amount)}</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-muted-foreground">Net proceeds</span>
                 <span className="num font-medium">{money(d.net_proceeds)}</span>
               </div>
@@ -541,7 +581,7 @@ function PrePrintDialog({ open, onOpenChange, loan, memberName, acctNo }: { open
   const q = useQuery({
     queryKey: ['loan-preview-for-release', loan.id],
     enabled: open,
-    queryFn: () => api.post<LoanPreview>('/loans/preview', { loan_product_id: loan.loan_product_id, amount: Number(loan.principal_amount), term: loan.term_months }),
+    queryFn: () => api.post<LoanPreview>('/loans/preview', { loan_product_id: loan.loan_product_id, amount: Number(loan.principal_amount), term: loan.term_months, financial_info_id: loan.financial_info_id }),
   });
   const row = q.data?.rows.find((r) => r.frequency === loan.payment_frequency) ?? q.data?.rows[0];
   const meta: ScheduleMeta | null = q.data ? { memberName, acctNo: acctNo ?? undefined, productName: loan.product_name ?? q.data.product.product_name, amount: q.data.amount, term: q.data.term, rate: q.data.product.interest_rate } : null;
@@ -599,5 +639,146 @@ function PrePrintDialog({ open, onOpenChange, loan, memberName, acctNo }: { open
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * New Passbook: the loan's opening page (released amount, interest, every deduction, net proceeds) -
+ * pre-printed automatically from the loan's own records, nothing to pick.
+ * Old Passbook: pick exactly which posted payment dates go on the next physical passbook page, then print
+ * just those - formatted for the Epson LX-310 (see passbookPrint.ts).
+ */
+function PassbookDialog({ open, onOpenChange, loanId }: { open: boolean; onOpenChange: (o: boolean) => void; loanId: string }) {
+  const [mode, setMode] = useState<'new' | 'old'>('new');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const pb = useQuery({
+    queryKey: ['loans', loanId, 'passbook'],
+    enabled: open,
+    queryFn: () => api.get<LoanPassbook>(`/loans/${loanId}/passbook`),
+  });
+
+  useEffect(() => {
+    if (pb.data) setPicked(new Set(pb.data.rows.map((r) => r.id)));
+  }, [pb.data?.loan.id]);
+
+  function toggle(id: string) {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  }
+
+  const rowsData = pb.data?.rows ?? [];
+  const allChecked = rowsData.length > 0 && rowsData.every((r) => picked.has(r.id));
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) {
+          setMode('new');
+          setPicked(new Set());
+        }
+        onOpenChange(o);
+      }}
+    >
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Print passbook</DialogTitle>
+        </DialogHeader>
+
+        <div className="flex gap-2">
+          <Button type="button" size="sm" variant={mode === 'new' ? 'default' : 'outline'} onClick={() => setMode('new')}>
+            New passbook
+          </Button>
+          <Button type="button" size="sm" variant={mode === 'old' ? 'default' : 'outline'} onClick={() => setMode('old')}>
+            Old passbook
+          </Button>
+        </div>
+
+        {pb.isLoading ? (
+          <Skeleton className="h-48" />
+        ) : !pb.data ? null : mode === 'new' ? (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Pre-prints the loan's opening page automatically - released amount, interest, every deduction and net proceeds. Nothing to select.
+            </p>
+            <div className="space-y-1.5 rounded-md border p-4 text-sm">
+              <Row label="Reference number" value={pb.data.loan.loan_reference} />
+              <Row label="Released loan amount" value={money(pb.data.loan.released_amount)} />
+              <Row label="Interest amount" value={money(pb.data.loan.interest_amount)} />
+              <Row label="Total loan obligation" value={money(pb.data.loan.total_obligation)} strong />
+              <Row label="Fixed retention" value={money(pb.data.loan.retention_amount)} />
+              <Row label={pb.data.loan.insurance_provider ? `Loan insurance (${pb.data.loan.insurance_provider})` : 'Loan insurance'} value={money(pb.data.loan.insurance_amount)} />
+              <Row label="Service fee" value={money(pb.data.loan.service_fee_amount)} />
+              <Row label="Total deductions" value={money(pb.data.loan.total_deductions)} strong />
+              <Row label="Net loan proceeds" value={money(pb.data.loan.net_proceeds)} strong />
+            </div>
+          </>
+        ) : rowsData.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No posted payments yet for this loan.</p>
+        ) : (
+          <div className="max-h-80 overflow-y-auto rounded-md border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all"
+                      className="h-4 w-4 accent-primary"
+                      checked={allChecked}
+                      onChange={() => setPicked(allChecked ? new Set() : new Set(rowsData.map((r) => r.id)))}
+                    />
+                  </TableHead>
+                  <TableHead>Date</TableHead>
+                  <TableHead className="text-right">M.Payment</TableHead>
+                  <TableHead className="text-right">B.After</TableHead>
+                  <TableHead>Reference</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rowsData.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell>
+                      <input type="checkbox" aria-label={`Select ${date(r.date)}`} className="h-4 w-4 accent-primary" checked={picked.has(r.id)} onChange={() => toggle(r.id)} />
+                    </TableCell>
+                    <TableCell>{date(r.date)}</TableCell>
+                    <TableCell className="num text-right">{money(r.amount_paid)}</TableCell>
+                    <TableCell className="num text-right">{money(r.balance_after)}</TableCell>
+                    <TableCell className="num">{r.payment_reference}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          {mode === 'new' ? (
+            <Button type="button" disabled={!pb.data} onClick={() => pb.data && printNewLoanPassbook(pb.data)}>
+              <Printer className="mr-1 h-4 w-4" /> Print
+            </Button>
+          ) : (
+            <Button type="button" disabled={picked.size === 0} onClick={() => pb.data && printOldLoanPassbook(pb.data, picked)}>
+              <Printer className="mr-1 h-4 w-4" /> Print selected ({picked.size})
+            </Button>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className={`flex justify-between ${strong ? 'border-t pt-1.5 font-semibold' : ''}`}>
+      <span className={strong ? '' : 'text-muted-foreground'}>{label}</span>
+      <span className="num">{value}</span>
+    </div>
   );
 }
