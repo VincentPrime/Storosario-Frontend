@@ -6,6 +6,11 @@ export const toNumber = (v: Num | null | undefined) => (v === null || v === unde
 export const money = (v: Num | null | undefined) => peso.format(toNumber(v));
 export const percent = (v: Num | null | undefined) => `${toNumber(v).toFixed(2)}%`;
 
+/** Same deposit product, two names: members still see "Damayan" (its real product name), but an employee
+ * sees "Savings2 (Damayan)" instead - the cooperative's own term for it, since it's used for members who
+ * have a negative balance in their Damayan account. Display-only: the product's own name/code never change. */
+export const staffProductLabel = (name: string, code?: string | null) => (code === 'DAMAYAN' || name === 'Damayan Deposit' ? 'Savings2 (Damayan)' : name);
+
 export function date(v: string | null | undefined) {
   if (!v) return '—';
   const d = new Date(v.length === 10 ? `${v}T00:00:00` : v);
@@ -47,7 +52,7 @@ export const initials = (name: string) =>
     .join('');
 
 /** Badge tone + amount sign for one ledger entry (deposit, withdrawal, or loan payment). */
-export function txnBadgeVariant(kind: 'deposit' | 'withdrawal' | 'loan_payment' | 'loan_collection'): 'success' | 'warning' | 'info' {
-  return kind === 'withdrawal' ? 'warning' : kind === 'loan_payment' || kind === 'loan_collection' ? 'info' : 'success';
+export function txnBadgeVariant(kind: 'deposit' | 'withdrawal' | 'loan_payment' | 'loan_collection' | 'loan_transfer'): 'success' | 'warning' | 'info' {
+  return kind === 'withdrawal' ? 'warning' : kind === 'loan_payment' || kind === 'loan_collection' || kind === 'loan_transfer' ? 'info' : 'success';
 }
-export const txnSign = (kind: 'deposit' | 'withdrawal' | 'loan_payment' | 'loan_collection') => (kind === 'deposit' ? '+' : '−');
+export const txnSign = (kind: 'deposit' | 'withdrawal' | 'loan_payment' | 'loan_collection' | 'loan_transfer') => (kind === 'deposit' ? '+' : kind === 'loan_transfer' ? '' : '−');

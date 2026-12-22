@@ -17,7 +17,7 @@ import { useAuth } from '@/context/auth';
 import { useAction } from '@/hooks/use-action';
 import { useMemberLookup, useTxnTypes } from '@/hooks/use-lookups';
 import { PAGE_SIZE, api, errorMessage } from '@/lib/api';
-import { date, dateTime, label, money } from '@/lib/format';
+import { date, dateTime, label, money, staffProductLabel } from '@/lib/format';
 import type { DepositAccount, DepositAccountStatus, DepositTransaction } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -55,7 +55,7 @@ export default function AccountDetail() {
           </Button>
         }
         title={a ? a.account_number : 'Account'}
-        description={a ? `${a.product_name} · ${lookup.nameOf(a.financial_info_id)}` : undefined}
+        description={a ? `${staffProductLabel(a.product_name, a.product_code)} · ${lookup.nameOf(a.financial_info_id)}` : undefined}
         actions={
           a &&
           hasRole('teller', 'admin') &&
@@ -93,7 +93,7 @@ export default function AccountDetail() {
                 <DetailList
                   cols={3}
                   items={[
-                    { label: 'Product', value: `${a.product_name} (${a.product_code})` },
+                    { label: 'Product', value: `${staffProductLabel(a.product_name, a.product_code)} (${a.product_code})` },
                     { label: 'Opened', value: date(a.opened_at) },
                     { label: 'Member', value: <Link className="text-primary hover:underline" to="/members">{lookup.nameOf(a.financial_info_id)}</Link> },
                   ]}

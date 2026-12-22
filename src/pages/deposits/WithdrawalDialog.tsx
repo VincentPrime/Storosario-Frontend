@@ -4,7 +4,7 @@ import { Field, FormDialog, MemberPicker } from '@/components/common/forms';
 import { Input } from '@/components/ui/input';
 import { useAction } from '@/hooks/use-action';
 import { api } from '@/lib/api';
-import { fullName, money, toNumber } from '@/lib/format';
+import { fullName, money, staffProductLabel, toNumber } from '@/lib/format';
 import type { DepositResult, Member, MemberSummary } from '@/lib/types';
 
 /** Cash withdrawal. Only the member's Savings Deposit can be withdrawn. */
@@ -30,7 +30,7 @@ export function WithdrawalDialog({ open, onOpenChange, onDone }: { open: boolean
   const savings = summary.data ? toNumber(summary.data.total_savings) : undefined;
 
   const save = useAction(() => api.post<DepositResult>('/deposits/withdraw', { financial_info_id: member, amount: Number(amount), reference_no: reference.trim() }), {
-    success: (r) => `${money(r.transaction.amount)} withdrawn from ${r.account.product_name}`,
+    success: (r) => `${money(r.transaction.amount)} withdrawn from ${staffProductLabel(r.account.product_name, r.account.product_code)}`,
     invalidate: [['deposit-accounts'], ['member'], ['members'], ['deposits']],
     onSuccess: (r) => {
       onOpenChange(false);

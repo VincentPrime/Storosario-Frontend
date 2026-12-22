@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
-import { ArrowLeft, Banknote, BookOpen, Download, FileText, HandCoins, Printer, Table2 } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Banknote, BookOpen, Download, FileText, HandCoins, Printer, Table2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useParams } from 'react-router-dom';
@@ -26,7 +26,7 @@ import { downloadLoanLiveSchedulePdf, printLoanLiveSchedule } from '@/lib/loanLi
 import { downloadLoanSchedulePdf, printLoanSchedule, type ScheduleMeta } from '@/lib/loanSchedulePrint';
 import { downloadDisclosureStatementPdf, printDisclosureStatement } from '@/lib/disclosureStatementPrint';
 import { printNewLoanPassbook, printOldLoanPassbook } from '@/lib/passbookPrint';
-import type { Loan, LoanDisclosure, LoanPassbook, LoanPayment, LoanPreview, Num } from '@/lib/types';
+import type { Loan, LoanDisclosure, LoanPassbook, LoanPayment, LoanPreview, MemberLoanSummary, Num } from '@/lib/types';
 
 const METHODS = ['CASH', 'CHECK', 'BANK_TRANSFER', 'PAYROLL_DEDUCTION', 'ONLINE'];
 
@@ -39,12 +39,14 @@ export default function LoanDetail() {
   const [prePrinting, setPrePrinting] = useState(false);
   const [disclosing, setDisclosing] = useState(false);
   const [printingPassbook, setPrintingPassbook] = useState(false);
+  const [transferring, setTransferring] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
 
   const loan = useQuery({ queryKey: ['loans', id], queryFn: () => api.get<Loan>(`/loans/${id}`) });
   const payments = useQuery({ queryKey: ['loans', id, 'payments'], queryFn: () => api.get<LoanPayment[]>(`/loans/${id}/payments`) });
 
   const refresh = [['loans'], ['member'], ['members']];
-  const disburse = useAction(() => api.post(`/loans/${id}/disburse`), { success: 'Loan disbursed. Repayment schedule created.', invalidate: refresh, onSuccess: () => setDisbursing(false) });
+  const disburse = useAction(() => api.post(`/loans/${id}/disburse`), { success: 'Loan released. Repayment schedule created.', invalidate: refresh, onSuccess: () => setDisbursing(false) });
 
   if (loan.error) return <ErrorNote message={errorMessage(loan.error)} />;
   const l = loan.data;
@@ -94,13 +96,23 @@ export default function LoanDetail() {
                 </Button>
               )}
               {l.status === 'APPROVED_FOR_RELEASING' && canLoan('release') && (
+                <Button variant="outline" onClick={() => setReviewing(true)}>
+                  <FileText /> Review deductions
+                </Button>
+              )}
+              {l.status === 'APPROVED_FOR_RELEASING' && canLoan('release') && (
                 <Button variant="accent" onClick={() => setDisbursing(true)}>
-                  <Banknote /> Disburse loan
+                  <Banknote /> Release loan
                 </Button>
               )}
               {l.status !== 'APPROVED_FOR_RELEASING' && hasRole('teller', 'admin') && (
                 <Button variant="outline" onClick={() => setPrintingPassbook(true)}>
                   <BookOpen /> Print passbook
+                </Button>
+              )}
+              {canPay && hasRole('teller', 'admin') && (
+                <Button variant="outline" onClick={() => setTransferring(true)}>
+                  <ArrowLeftRight /> Transfer balance to another loan
                 </Button>
               )}
               {canPay && hasRole('teller', 'admin') && (
@@ -264,12 +276,35 @@ export default function LoanDetail() {
         </CardContent>
       </Card>
 
+      {l && (l.co_makers ?? []).length > 0 && (
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle>Co-Makers</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="divide-y">
+              {(l.co_makers ?? []).map((cm) => (
+                <li key={cm.id} className="py-2 text-sm">
+                  <p className="font-medium">
+                    {cm.co_maker_name} <span className="text-xs text-muted-foreground">({cm.co_maker_branch_code})</span>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {cm.co_maker_acct_no ? `Acct. ${cm.co_maker_acct_no} · ` : ''}
+                    Special Deposit {money(cm.co_maker_special_deposit ?? 0)} · Share Capital {money(cm.co_maker_share_capital ?? 0)} · Savings {money(cm.co_maker_savings ?? 0)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
       <ConfirmDialog
         open={disbursing}
         onOpenChange={setDisbursing}
-        title="Disburse this loan?"
+        title="Release this loan?"
         description={l ? `${money(l.principal_amount)} will be released today and a ${l.term_months}-month repayment schedule will be created. This cannot be undone.` : ''}
-        confirmLabel="Disburse loan"
+        confirmLabel="Release loan"
         onConfirm={() => disburse.mutate(undefined)}
       />
       {l && (
@@ -292,7 +327,158 @@ export default function LoanDetail() {
       )}
       {l && <DisclosureDialog open={disclosing} onOpenChange={setDisclosing} loanId={l.id} />}
       {l && <PassbookDialog open={printingPassbook} onOpenChange={setPrintingPassbook} loanId={l.id} />}
+      {l && <BalanceTransferDialog open={transferring} onOpenChange={setTransferring} loan={l} />}
+      {l && <ReleaseReviewDialog open={reviewing} onOpenChange={setReviewing} loanId={l.id} />}
     </>
+  );
+}
+
+/** Loan Releaser review/correction, right before release: the full computed deduction breakdown, and
+ *  the ability to correct any of the peso amounts if there's an error - locked once the loan is actually
+ *  released (the backend refuses the same edit once status moves past Approved for Releasing). */
+function ReleaseReviewDialog({ open, onOpenChange, loanId }: { open: boolean; onOpenChange: (o: boolean) => void; loanId: string }) {
+  const qc = useQueryClient();
+  const review = useQuery({
+    queryKey: ['loans', loanId, 'release-review'],
+    enabled: open,
+    queryFn: () => api.get<LoanDisclosure>(`/loans/${loanId}/release-review`),
+  });
+  const [edits, setEdits] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (review.data)
+      setEdits({
+        retention_amount: String(review.data.retention_amount),
+        insurance_amount: String(review.data.insurance_amount),
+        service_fee_amount: String(review.data.service_fee_amount),
+        savings_deposit_amount: String(review.data.savings_deposit_amount),
+        life_insurance_amount: String(review.data.life_insurance_amount),
+      });
+  }, [review.data?.loan_id]);
+
+  const save = useAction(
+    () =>
+      api.patch(`/loans/${loanId}/deductions`, {
+        retention_amount: Number(edits.retention_amount),
+        insurance_amount: Number(edits.insurance_amount),
+        service_fee_amount: Number(edits.service_fee_amount),
+        savings_deposit_amount: Number(edits.savings_deposit_amount),
+        life_insurance_amount: Number(edits.life_insurance_amount),
+      }),
+    {
+      success: 'Deductions updated.',
+      invalidate: [['loans']],
+      onSuccess: () => {
+        qc.invalidateQueries({ queryKey: ['loans', loanId, 'release-review'] });
+        onOpenChange(false);
+      },
+    },
+  );
+
+  const field = (key: keyof typeof edits, label: string) => (
+    <Field label={label} key={key}>
+      <Input inputMode="decimal" value={edits[key] ?? ''} onChange={(e) => setEdits((prev) => ({ ...prev, [key]: e.target.value }))} />
+    </Field>
+  );
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Review deductions before release</DialogTitle>
+        </DialogHeader>
+        {review.isLoading || !review.data ? (
+          <Skeleton className="h-64" />
+        ) : (
+          <div className="space-y-4">
+            <div className="space-y-1.5 rounded-md border p-4 text-sm">
+              <Row label="Original loan amount" value={money(review.data.principal_amount)} />
+              <Row label="Interest amount" value={money(review.data.total_finance_charge)} />
+              <Row label="Total loan obligation" value={money(review.data.total_obligation)} strong />
+              <Row label="Total deductions" value={money(review.data.total_deductions)} strong />
+              <Row label="Net loan proceeds" value={money(review.data.net_proceeds)} strong />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {field('retention_amount', 'Fixed retention (₱)')}
+              {field('insurance_amount', `Loan insurance (${review.data.insurance_provider ?? 'none'}) (₱)`)}
+              {field('service_fee_amount', 'Service fee (₱)')}
+              {field('savings_deposit_amount', 'Savings deposit (₱)')}
+              {field('life_insurance_amount', 'Savings3 / Life insurance (₱)')}
+            </div>
+            <p className="text-xs text-muted-foreground">Corrects the computed peso amounts only - rates and the insurance provider stay rule-driven. Only available before this loan is released.</p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+              <Button disabled={save.isPending} onClick={() => save.mutate(undefined)}>
+                {save.isPending ? 'Saving…' : 'Save corrections'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Loan Payoff Using Another Loan: pick one of the member's OTHER active loans, confirm, and this loan's
+ *  remaining principal is zeroed out and folded straight into that one (re-amortized over its remaining
+ *  term). Only loans of the SAME member show up here. */
+function BalanceTransferDialog({ open, onOpenChange, loan }: { open: boolean; onOpenChange: (v: boolean) => void; loan: Loan }) {
+  const [toLoanId, setToLoanId] = useState('');
+  const overview = useQuery({
+    queryKey: ['member', loan.financial_info_id, 'overview-for-transfer'],
+    queryFn: () => api.get<{ loans: MemberLoanSummary[] }>(`/deposits/members/${loan.financial_info_id}/overview`),
+    enabled: open,
+  });
+  const otherLoans = (overview.data?.loans ?? []).filter((l) => l.id !== loan.id && ['DISBURSED', 'ACTIVE', 'DEFAULTED'].includes(l.status));
+
+  const transfer = useAction(() => api.post(`/loans/${loan.id}/transfer-balance`, { to_loan_id: toLoanId }), {
+    success: 'Balance transferred. The destination loan has been re-amortized over its remaining term.',
+    invalidate: [['loans'], ['member'], ['members']],
+    onSuccess: () => {
+      onOpenChange(false);
+      setToLoanId('');
+    },
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Transfer balance to another loan</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            This loan's remaining outstanding principal (<strong className="text-foreground">{money(loan.outstanding_principal)}</strong>) will be fully settled (brought to zero) and added to the loan you pick below. Any remaining interest on
+            this loan is waived. The destination loan's remaining installments will be recalculated to include the added balance, over the same number of months it already has left.
+          </p>
+          <Field label="Transfer into">
+            <Select value={toLoanId} onValueChange={setToLoanId}>
+              <SelectTrigger>
+                <SelectValue placeholder={overview.isLoading ? 'Loading this member\u2019s other loans…' : 'Choose a loan'} />
+              </SelectTrigger>
+              <SelectContent>
+                {otherLoans.map((l: MemberLoanSummary) => (
+                  <SelectItem key={l.id} value={l.id}>
+                    {l.product_name} · {l.loan_reference} · outstanding {money(l.outstanding_principal)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!overview.isLoading && otherLoans.length === 0 && <p className="mt-1 text-xs text-muted-foreground">This member has no other active loan to transfer into.</p>}
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button disabled={!toLoanId || transfer.isPending} onClick={() => transfer.mutate(undefined)}>
+              {transfer.isPending ? 'Transferring…' : 'Transfer balance'}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -712,6 +898,8 @@ function PassbookDialog({ open, onOpenChange, loanId }: { open: boolean; onOpenC
               <Row label="Fixed retention" value={money(pb.data.loan.retention_amount)} />
               <Row label={pb.data.loan.insurance_provider ? `Loan insurance (${pb.data.loan.insurance_provider})` : 'Loan insurance'} value={money(pb.data.loan.insurance_amount)} />
               <Row label="Service fee" value={money(pb.data.loan.service_fee_amount)} />
+              <Row label="Savings deposit" value={money(pb.data.loan.savings_deposit_amount)} />
+              <Row label="Savings3 (Life insurance)" value={money(pb.data.loan.life_insurance_amount)} />
               <Row label="Total deductions" value={money(pb.data.loan.total_deductions)} strong />
               <Row label="Net loan proceeds" value={money(pb.data.loan.net_proceeds)} strong />
             </div>

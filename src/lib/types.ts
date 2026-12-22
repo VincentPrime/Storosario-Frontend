@@ -157,7 +157,7 @@ export interface DepositResult {
 }
 
 /** One row of a member's deposit / withdrawal history (all of their accounts). */
-export type MemberTxnKind = 'deposit' | 'withdrawal' | 'loan_payment' | 'loan_collection';
+export type MemberTxnKind = 'deposit' | 'withdrawal' | 'loan_payment' | 'loan_collection' | 'loan_transfer';
 
 /** One entry in a member's ledger - a deposit, a withdrawal, or a loan payment, all in one combined history. */
 export interface MemberTxn {
@@ -213,7 +213,7 @@ export interface LoanCollectionEntry {
 }
 
 export interface LoanCollections {
-  totals: { SERVICE_FEE: number; CISP: number; PARAMOUNT: number };
+  totals: { SERVICE_FEE: number; CISP: number; PARAMOUNT: number; LIFE_INSURANCE: number };
   entries: LoanCollectionEntry[];
 }
 
@@ -230,12 +230,30 @@ export interface LoanPassbook {
     insurance_provider: 'CISP' | 'PARAMOUNT' | null;
     insurance_amount: Num;
     service_fee_amount: Num;
+    savings_deposit_amount: Num;
+    life_insurance_amount: Num;
     total_deductions: Num;
     net_proceeds: Num;
   };
   mpay: Num | null;
   due_date: string | null;
   rows: LoanPassbookRow[];
+}
+
+/** A co-maker is purely a record-keeping snapshot (see migration 019) - no hold, reserve or deduction
+ *  is ever placed against the co-maker's own accounts. */
+export interface LoanCoMaker {
+  id: string;
+  loan_application_id: string | null;
+  loan_id: string | null;
+  co_maker_financial_info_id: string;
+  co_maker_branch_code: string;
+  co_maker_name: string;
+  co_maker_acct_no: string | null;
+  co_maker_special_deposit: Num | null;
+  co_maker_share_capital: Num | null;
+  co_maker_savings: Num | null;
+  created_at: string;
 }
 
 export interface DepositTxnType {
@@ -332,6 +350,9 @@ export interface LoanDeductions {
   insurance_amount: Num;
   service_fee_rate_pct: Num | null;
   service_fee_amount: Num;
+  savings_deposit_rate_pct: number;
+  savings_deposit_amount: Num;
+  life_insurance_amount: Num;
   net_proceeds: Num;
 }
 
@@ -364,8 +385,12 @@ export interface LoanApplication {
   insurance_amount: Num;
   service_fee_rate_pct: Num | null;
   service_fee_amount: Num;
+  savings_deposit_rate_pct: Num;
+  savings_deposit_amount: Num;
+  life_insurance_amount: Num;
   remarks: string | null;
   product_name?: string;
+  co_makers?: LoanCoMaker[];
   history?: ApprovalHistory[];
   approved_by_1_id?: string | null;
   approved_by_2_id?: string | null;
@@ -438,11 +463,15 @@ export interface Loan {
   insurance_amount: Num;
   service_fee_rate_pct: Num | null;
   service_fee_amount: Num;
+  savings_deposit_rate_pct: Num;
+  savings_deposit_amount: Num;
+  life_insurance_amount: Num;
   schedule?: LoanScheduleRow[];
-  /** Why the balance moved outside the normal plan - currently just excess payments that reduced the
-   *  outstanding principal and triggered a schedule recalculation. Empty unless that has happened. */
+  /** Why the balance moved outside the normal plan - excess payments, Loans Prep credits, and Loan
+   *  Balance Transfers (in or out) all show up here, interleaved with the schedule by date. */
   adjustments?: LoanAdjustment[];
   product_name?: string;
+  co_makers?: LoanCoMaker[];
 }
 
 /** One "why did the balance change" entry - shown interleaved with the repayment schedule by date. */
@@ -470,6 +499,8 @@ export interface LoanDisclosure {
   loan_date: string | null;
   total_finance_charge: Num;
   total_payable: Num;
+  total_obligation: Num;
+  total_deductions: Num;
   net_proceeds: Num;
   retention_amount: Num;
   insurance_provider: 'CISP' | 'PARAMOUNT' | null;
@@ -477,6 +508,9 @@ export interface LoanDisclosure {
   insurance_amount: Num;
   service_fee_rate_pct: Num | null;
   service_fee_amount: Num;
+  savings_deposit_rate_pct: Num;
+  savings_deposit_amount: Num;
+  life_insurance_amount: Num;
   finance_charge_pct: Num;
 }
 

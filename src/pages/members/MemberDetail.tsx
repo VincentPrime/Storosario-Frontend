@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/context/auth';
 import { api, errorMessage } from '@/lib/api';
-import { date, fullName, money } from '@/lib/format';
+import { date, fullName, money, staffProductLabel } from '@/lib/format';
 import type { DepositAccount, Loan, LoanApplication, Member, MemberSummary } from '@/lib/types';
 import { OpenAccountDialog } from '../deposits/OpenAccountDialog';
 import { ChangeMemberPasswordDialog } from './ChangeMemberPasswordDialog';
@@ -83,7 +83,7 @@ export default function MemberDetail() {
             <Stat tone="accent" title="Regular savings" value={money(summary.data.total_savings)} />
             <Stat title="Special deposit" value={money(summary.data.total_special_deposit)} />
             <Stat title="Share capital" value={money(summary.data.total_share_capital)} />
-            <Stat title="Damayan deposit" value={money(summary.data.total_damayan_deposit)} />
+            <Stat title="Savings2 (Damayan)" value={money(summary.data.total_damayan_deposit)} />
             <Stat tone={Number(summary.data.total_outstanding_loans) > 0 ? 'warn' : 'default'} title="Loan balance" value={money(summary.data.total_outstanding_loans)} />
           </>
         )}
@@ -144,7 +144,7 @@ export default function MemberDetail() {
                           {a.account_number}
                         </Link>
                       </TableCell>
-                      <TableCell>{a.product_name}</TableCell>
+                      <TableCell>{staffProductLabel(a.product_name, a.product_code)}</TableCell>
                       <TableCell>
                         <StatusBadge status={a.status} />
                       </TableCell>

@@ -21,7 +21,7 @@ import { useAction } from '@/hooks/use-action';
 import { useDepositProducts, useMemberLookup, useTxnTypes } from '@/hooks/use-lookups';
 import { useTab } from '@/hooks/use-tab';
 import { api } from '@/lib/api';
-import { money, percent } from '@/lib/format';
+import { money, percent, staffProductLabel } from '@/lib/format';
 import type { DepositAccount, DepositProduct, DepositResult, DepositTxnType, Member } from '@/lib/types';
 import CashDepositsPage from './CashDepositsPage';
 import { DepositDialog, DepositReceiptDialog } from './DepositDialog';
@@ -125,7 +125,7 @@ function AccountsTab() {
                   </Link>
                 </TableCell>
                 <TableCell>{lookup.nameOf(a.financial_info_id)}</TableCell>
-                <TableCell>{a.product_name}</TableCell>
+                <TableCell>{staffProductLabel(a.product_name, a.product_code)}</TableCell>
                 <TableCell>
                   <StatusBadge status={a.status} />
                 </TableCell>
@@ -186,7 +186,7 @@ function ProductsTab() {
               <TableRow key={p.id}>
                 <TableCell className="num font-medium">{p.product_code}</TableCell>
                 <TableCell>
-                  <p>{p.product_name}</p>
+                  <p>{staffProductLabel(p.product_name, p.product_code)}</p>
                   {p.description && <p className="text-xs text-muted-foreground">{p.description}</p>}
                 </TableCell>
                 <TableCell className="num text-right">{money(p.minimum_balance)}</TableCell>

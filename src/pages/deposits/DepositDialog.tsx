@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAction } from '@/hooks/use-action';
 import { useDepositEntryTypes } from '@/hooks/use-lookups';
 import { api } from '@/lib/api';
-import { fullName, money } from '@/lib/format';
+import { fullName, money, staffProductLabel } from '@/lib/format';
 import type { DepositResult, Member } from '@/lib/types';
 
 const DEFAULT_MIN = 20;
@@ -40,7 +40,7 @@ export function DepositDialog({ open, onOpenChange, onDone }: { open: boolean; o
   const max = Number(chosen?.max_deposit ?? DEFAULT_MAX);
 
   const save = useAction(() => api.post<DepositResult>('/deposits/deposit', { financial_info_id: member, deposit_type: type, amount: Number(amount), reference_no: reference.trim() }), {
-    success: (r) => `${money(r.transaction.amount)} deposited to ${r.account.product_name}`,
+    success: (r) => `${money(r.transaction.amount)} deposited to ${staffProductLabel(r.account.product_name, r.account.product_code)}`,
     invalidate: [['deposit-accounts'], ['member'], ['members'], ['deposits']],
     onSuccess: (r) => {
       onOpenChange(false);
@@ -86,7 +86,7 @@ export function DepositDialog({ open, onOpenChange, onDone }: { open: boolean; o
             <SelectContent>
               {types.map((t) => (
                 <SelectItem key={t.product_code} value={t.product_code}>
-                  {t.product_name}
+                  {staffProductLabel(t.product_name, t.product_code)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -134,17 +134,17 @@ export function DepositReceiptDialog({ result, member, kind = 'Deposit', onClose
             )}
             <dt className="text-muted-foreground">Account</dt>
             <dd className="text-right">
-              {result.account.product_name} <span className="num text-muted-foreground">({result.account.account_number})</span>
+              {staffProductLabel(result.account.product_name, result.account.product_code)} <span className="num text-muted-foreground">({result.account.account_number})</span>
             </dd>
             <dt className="text-muted-foreground">{kind === 'Deposit' ? 'Amount deposited' : 'Amount withdrawn'}</dt>
             <dd className="num text-right font-medium">{money(result.transaction.amount)}</dd>
-            <dt className="text-muted-foreground">New {result.account.product_name} balance</dt>
+            <dt className="text-muted-foreground">New {staffProductLabel(result.account.product_name, result.account.product_code)} balance</dt>
             <dd className="num text-right font-medium">{money(result.balance)}</dd>
             {result.transfer && (
               <>
                 <dt className="text-muted-foreground">Automatic transfer</dt>
                 <dd className="text-right">
-                  <span className="num font-medium">{money(result.transfer.amount)}</span> moved to {result.transfer.to_account.product_name}
+                  <span className="num font-medium">{money(result.transfer.amount)}</span> moved to {staffProductLabel(result.transfer.to_account.product_name)}
                 </dd>
               </>
             )}

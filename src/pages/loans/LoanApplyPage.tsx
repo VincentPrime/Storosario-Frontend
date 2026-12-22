@@ -37,10 +37,13 @@ const schema = z.object({
   payment_frequency: z.enum(['MONTHLY', 'WEEKLY', 'SEMI_MONTHLY']),
   // Blank = use the computed 2% amount as-is. Filled in = an override of the peso amount only; the 2% rate itself can't be changed.
   retention_amount: z.string().refine((v) => v === '' || (/^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= 0), 'Enter a non-negative amount, with up to 2 decimals'),
+  // Blank = the default ₱1,000. Filled in (0 included) = an override - the Loan Releaser can still change
+  // this again, right up until release.
+  life_insurance_amount: z.string().refine((v) => v === '' || (/^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= 0), 'Enter a non-negative amount, with up to 2 decimals'),
   remarks: z.string().optional(),
 });
 type Values = z.infer<typeof schema>;
-const blank: Values = { loan_product_id: '', requested_amount: '', requested_term: '', payment_frequency: 'MONTHLY', retention_amount: '', remarks: '' };
+const blank: Values = { loan_product_id: '', requested_amount: '', requested_term: '', payment_frequency: 'MONTHLY', retention_amount: '', life_insurance_amount: '', remarks: '' };
 
 /** A full page (it scrolls) for filing a loan application for one member: who they are, what they hold, and what they would pay. */
 export default function LoanApplyPage() {
@@ -82,6 +85,8 @@ export default function LoanApplyPage() {
   // but still only send an override to the backend if they actually typed something themselves.
   const retentionText = form.watch('retention_amount');
   const computedRetention = preview.data?.deductions.retention_amount;
+  const lifeInsuranceText = form.watch('life_insurance_amount');
+  const computedLifeInsurance = preview.data?.deductions.life_insurance_amount;
 
   // Approved-By chain: resolved from the amount alone (before the application even exists), refreshed with the same debounce
   const approvalAmount = Number(useDebounce(amountText.trim()));
@@ -106,6 +111,7 @@ export default function LoanApplyPage() {
         requested_term: Number(v.requested_term),
         payment_frequency: v.payment_frequency,
         ...(v.retention_amount.trim() !== '' ? { retention_amount: Number(v.retention_amount) } : {}),
+        ...(v.life_insurance_amount.trim() !== '' ? { life_insurance_amount: Number(v.life_insurance_amount) } : {}),
         ...(v.remarks ? { remarks: v.remarks } : {}),
         ...(approval.data?.approved_by_1.editable && approvedBy1Id ? { approved_by_1_id: approvedBy1Id } : {}),
       }),
@@ -155,7 +161,7 @@ export default function LoanApplyPage() {
                 ['Savings deposit', s.total_savings],
                 ['Special deposit', s.total_special_deposit],
                 ['Share capital', s.total_share_capital],
-                ['Damayan deposit', s.total_damayan_deposit],
+                ['Savings2 (Damayan)', s.total_damayan_deposit],
                 ['Outstanding loans', s.total_outstanding_loans],
               ].map(([label, value]) => (
                 <div key={label as string} className="rounded-md border bg-muted/40 px-3 py-2">
@@ -252,6 +258,13 @@ export default function LoanApplyPage() {
                 >
                   <Input inputMode="decimal" placeholder={computedRetention != null ? Number(computedRetention).toFixed(2) : '0.00'} {...form.register('retention_amount')} aria-invalid={!!errs.retention_amount} />
                 </Field>
+                <Field
+                  label="Savings3 / Life insurance (₱)"
+                  error={errs.life_insurance_amount?.message}
+                  hint="Defaults to ₱1,000. The Loan Releaser can still change this, including down to ₱0, right up until release."
+                >
+                  <Input inputMode="decimal" placeholder={computedLifeInsurance != null ? Number(computedLifeInsurance).toFixed(2) : '1000.00'} {...form.register('life_insurance_amount')} aria-invalid={!!errs.life_insurance_amount} />
+                </Field>
               </div>
               <Field label="Remarks">
                 <Textarea rows={3} {...form.register('remarks')} />
@@ -269,7 +282,13 @@ export default function LoanApplyPage() {
               ) : (
                 (() => {
                   const effectiveRetention = retentionText.trim() !== '' ? Number(retentionText) : Number(preview.data.deductions.retention_amount);
-                  const totalDeductions = effectiveRetention + Number(preview.data.deductions.insurance_amount) + Number(preview.data.deductions.service_fee_amount);
+                  const effectiveLifeInsurance = lifeInsuranceText.trim() !== '' ? Number(lifeInsuranceText) : Number(preview.data.deductions.life_insurance_amount);
+                  const totalDeductions =
+                    effectiveRetention +
+                    Number(preview.data.deductions.insurance_amount) +
+                    Number(preview.data.deductions.service_fee_amount) +
+                    Number(preview.data.deductions.savings_deposit_amount) +
+                    effectiveLifeInsurance;
                   const row = preview.data.rows.find((r) => r.frequency === frequency) ?? preview.data.rows[0];
                   const totalObligation = preview.data.amount + Number(row.total_interest);
                   const netProceeds = preview.data.amount - totalDeductions;
@@ -289,6 +308,8 @@ export default function LoanApplyPage() {
                         note={preview.data.deductions.insurance_provider ? 'Collected - not deposited to any account' : preview.data.deductions.age != null && preview.data.deductions.age >= 70 ? 'None - member is 70 or older' : 'Member age on file is needed to determine the provider'}
                       />
                       <DeductionRow label={`Service fee${preview.data.deductions.service_fee_rate_pct != null ? ` (${Number(preview.data.deductions.service_fee_rate_pct)}%)` : ''}`} amount={preview.data.deductions.service_fee_amount} note="Collected - not deposited to any account" />
+                      <DeductionRow label={`Savings deposit (${Number(preview.data.deductions.savings_deposit_rate_pct)}%)`} amount={preview.data.deductions.savings_deposit_amount} note="Credited to the member's own Savings Deposit at release" />
+                      <DeductionRow label="Savings3 (Life insurance)" amount={effectiveLifeInsurance} note="Collected - not deposited to any account" />
                       <div className="flex items-center justify-between border-t pt-2">
                         <span className="text-sm font-semibold">Total deductions</span>
                         <span className="num text-base font-semibold">{money(totalDeductions)}</span>

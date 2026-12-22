@@ -4,6 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAction } from '@/hooks/use-action';
 import { useDepositProducts } from '@/hooks/use-lookups';
 import { api } from '@/lib/api';
+import { staffProductLabel } from '@/lib/format';
 import type { DepositAccount } from '@/lib/types';
 
 /** Opens a deposit account. Pass `financialInfoId` to lock the member, otherwise a picker is shown. */
@@ -63,7 +64,7 @@ export function OpenAccountDialog({ open, onOpenChange, financialInfoId, onOpene
               .filter((p) => p.is_active)
               .map((p) => (
                 <SelectItem key={p.id} value={p.id}>
-                  {p.product_name}
+                  {staffProductLabel(p.product_name, p.product_code)}
                 </SelectItem>
               ))}
           </SelectContent>

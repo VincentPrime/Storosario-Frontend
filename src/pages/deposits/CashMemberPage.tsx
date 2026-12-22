@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { PAGE_SIZE, api, errorMessage } from '@/lib/api';
-import { date, dateTime, fullName, money, txnBadgeVariant, txnSign } from '@/lib/format';
+import { date, dateTime, fullName, money, staffProductLabel, txnBadgeVariant, txnSign } from '@/lib/format';
 import type { MemberOverview } from '@/lib/types';
 
 /** A member as the cash desk sees them: details, balances, and every deposit and withdrawal. */
@@ -48,7 +48,7 @@ export default function CashMemberPage() {
             <Stat tone="accent" title="Savings deposit" value={money(s.total_savings)} />
             <Stat title="Special deposit" value={money(s.total_special_deposit)} />
             <Stat title="Share capital" value={money(s.total_share_capital)} />
-            <Stat title="Damayan deposit" value={money(s.total_damayan_deposit)} />
+            <Stat title="Savings2 (Damayan)" value={money(s.total_damayan_deposit)} />
           </>
         )}
       </div>
@@ -128,7 +128,7 @@ export default function CashMemberPage() {
                     <Badge title={t.description ?? undefined} variant={txnBadgeVariant(t.kind)}>{t.transaction_name}</Badge>
                   </TableCell>
                   <TableCell>
-                    <p>{t.product_name}</p>
+                    <p>{t.product_name ? staffProductLabel(t.product_name) : t.product_name}</p>
                     {t.description && <p className="text-xs text-muted-foreground">{t.description}</p>}
                   </TableCell>
                   <TableCell className="num text-right font-medium">
